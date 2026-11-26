@@ -12,6 +12,7 @@
   const D_MIN_INF = 3;        // 무한 배열 탭 d 최솟값 [mm] (HTML min 속성과 일치)
   const FLOQUET_M  = 50;      // Floquet 모드 수 (−M … +M)
   const FLOQUET_YW = 0.090;   // 무한 배열 탭 반높이 고정값 [m] = 90 mm
+  const GRAZE_REL  = 1e-12;   // |κ_m|² < GRAZE_REL·k² 이면 스치는 차수(d/λ 정수, Rayleigh–Wood 조건)
 
   // =====================================================================
   // 1. 상태
@@ -118,11 +119,16 @@
   // =====================================================================
   function floquetZ(k, a_m, d_m) {
     // Z = (2i/d) · Σ_{m=−M}^{M} (1/κ_m) · exp(i·κ_m·a)
+    // [2026-11-26 수정] d/λ가 정수이면 ±n차의 κ_n = 0 → 1/κ_n 이 발산하여 Z → ∞.
+    //   예전에는 이 항을 건너뛰어(가장 큰 항을 버림) 극한과 다른 값이 나왔다
+    //   (예: d = λ = 60 mm에서 T = 94.6%, 극한값은 100%).
+    //   이제 스치는 차수를 감지해 grazing = n 으로 알리고, 호출 측에서 극한(c → 0)으로 처리한다.
     const tpd = TWO_PI / d_m;
-    let sRe = 0, sIm = 0;
+    let sRe = 0, sIm = 0, grazing = 0;
     for (let m = -FLOQUET_M; m <= FLOQUET_M; m++) {
       const al = m * tpd;
       const kk = k * k - al * al;
+      if (Math.abs(kk) < GRAZE_REL * k * k) { grazing = Math.abs(m); continue; }
       let krRe, krIm;
       if (kk >= 0) { krRe = Math.sqrt(kk); krIm = 0; }
       else          { krRe = 0; krIm = Math.sqrt(-kk); }
@@ -136,7 +142,7 @@
       sIm += ikRe*eIm + ikIm*eRe;
     }
     const f = 2 / d_m;                                  // ×(2i/d)
-    return { re: -f * sIm, im: f * sRe };
+    return { re: -f * sIm, im: f * sRe, grazing: grazing };
   }
 
   function floquetField(wx, wy, k, d_m) {
@@ -177,6 +183,7 @@
     incRe: null, incIm: null, scRe: null, scIm: null,
     tau: 1,
     isFloquet: false, fCRe: 0, fCIm: 0,   // Tab 0 Floquet 계수
+    grazing: 0,                           // 스치는 회절차수 n (0이면 없음)
   };
 
   // =====================================================================
@@ -196,9 +203,13 @@
 
     if (activeTab === 0) {
       // 무한 배열: 90mm 고정 반높이 · 보이는 도선 수 = Yw/d (자동)
+      // [2026-11-26] Floquet 해는 도선이 y = n·d 에 있다고 가정하므로, 표시 도선도
+      //   y = 0 을 가운데로 홀수 개(n = −K … K, K = floor(Yw/d))로 놓는다.
+      //   예전에는 N 이 짝수일 때 표시 도선이 d/2 어긋났다.
       Yw = FLOQUET_YW;
       Xw = Yw / aspect;
-      N = Math.min(N_MAX_INF, Math.max(4, Math.floor(2 * Yw / d_m)));
+      const K = Math.min(Math.floor((N_MAX_INF - 1) / 2), Math.floor(Yw / d_m + 1e-9));
+      N = 2 * K + 1;
       ts.N = N;
       const el = document.getElementById("autoNVal");
       if (el) el.textContent = N;
@@ -211,7 +222,7 @@
 
     // 도선 위치 (y=0 중심) — Tab 0는 표시 전용, Tab 1은 MoM 입력
     const wiresY = new Float64Array(N);
-    for (let n = 0; n < N; n++) wiresY[n] = (n - (N - 1) / 2) * d_m;
+    for (let n = 0; n < N; n++) wiresY[n] = (n - (N - 1) / 2) * d_m;   // Tab 0 은 N 이 홀수라 y = 0 에 도선
 
     const gridW = layout.gridW;
     const gridH = Math.max(40, Math.round(gridW * aspect));
@@ -220,14 +231,23 @@
     const scRe  = new Float32Array(gridW * gridH);
     const scIm  = new Float32Array(gridW * gridH);
 
-    let cRe, cIm, fCRe = 0, fCIm = 0;
+    let cRe, cIm, fCRe = 0, fCIm = 0, grazing = 0;
 
     if (activeTab === 0) {
       // ── Floquet 정확해: c = −1/Z, Z = (2i/d)·Σ(1/κ_m)·exp(iκ_m·a) ──
       const Zf = floquetZ(k, aEff_m, d_m);
-      const Zden = Zf.re*Zf.re + Zf.im*Zf.im;
-      fCRe = -Zf.re / Zden;
-      fCIm =  Zf.im / Zden;
+      grazing = Zf.grazing;
+      if (grazing) {
+        // 극한 처리: Z → ∞ 이므로 c = −1/Z → 0 (도선 전류 0).
+        // 다만 c/κ_n 은 유한하여 산란파의 ±n차 진폭은 각각 −1/2로 수렴한다.
+        // → 산란파 = −cos(2πn·y/d): 배열면을 따라 진행하는 ±n차 파동만 남고(x 방향 전력 0),
+        //   도선 위치(y = n'd)에서 입사파를 정확히 상쇄한다. 투과율은 T = 100%, R = 0.
+        fCRe = 0; fCIm = 0;
+      } else {
+        const Zden = Zf.re*Zf.re + Zf.im*Zf.im;
+        fCRe = -Zf.re / Zden;
+        fCIm =  Zf.im / Zden;
+      }
 
       for (let gj = 0; gj < gridH; gj++) {
         const wy = Yw - (gj + 0.5) / gridH * 2 * Yw;
@@ -237,9 +257,14 @@
           const ph = k * wx;
           incRe[idx] = Math.cos(ph);
           incIm[idx] = Math.sin(ph);
-          const fs = floquetField(wx, wy, k, d_m);
-          scRe[idx] = fCRe*fs.re - fCIm*fs.im;
-          scIm[idx] = fCRe*fs.im + fCIm*fs.re;
+          if (grazing) {
+            scRe[idx] = -Math.cos(grazing * TWO_PI / d_m * wy);
+            scIm[idx] = 0;
+          } else {
+            const fs = floquetField(wx, wy, k, d_m);
+            scRe[idx] = fCRe*fs.re - fCIm*fs.im;
+            scIm[idx] = fCRe*fs.im + fCIm*fs.re;
+          }
         }
       }
       cRe = new Float64Array(1); cIm = new Float64Array(1);
@@ -286,7 +311,7 @@
     Object.assign(solver, {
       k, aEff_m, wiresY, cRe, cIm,
       gridW, gridH, Xw, Yw, incRe, incIm, scRe, scIm,
-      isFloquet: activeTab === 0, fCRe, fCIm,
+      isFloquet: activeTab === 0, fCRe, fCIm, grazing,
     });
 
     // E⊥wire 약화 계수 τ (정성적)
@@ -545,7 +570,13 @@
       floquetLine =
         `<br>전파차수 <b>${ord.length}개</b> &nbsp;· &nbsp;${parts.join(", ")}`;
       // λ/d = 1.0(= d/λ = 1.0) 부근: ±1차 회절이 열리는 Rayleigh anomaly 임계
-      if (Math.abs(dlam - 1) < 0.03) {
+      if (solver.grazing) {
+        const n = solver.grazing;
+        floquetLine +=
+          `<br><span style="color:#b5651d">ⓘ d/λ = ${n} (정수): ${n}차 회절파의 회절각이 90°가 되어 격자면을 따라 진행합니다.` +
+          ` 무한 배열의 극한에서 도선 전류가 0이 되어 T = 100%이고, 산란파는 격자면을 따라 진행하는 ${n}차 회절파만 남습니다.` +
+          ` 이 값은 이 파장에서만 성립하는 극한값이므로 주변 파장과 함께 보십시오.</span>`;
+      } else if (Math.abs(dlam - 1) < 0.03) {
         floquetLine +=
           `<br><span style="color:#b5651d">⚠ d/λ ≈ 1.0 : ±1차 회절 임계(Rayleigh anomaly)</span>`;
       }

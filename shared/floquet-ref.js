@@ -21,14 +21,18 @@
   const FLOQUET_M = 50;      // 원본 script.js 와 동일
   const A_RATIO_MAX = 0.30;  // 원본 script.js 와 동일
 
+  const GRAZE_REL = 1e-12;   // 원본 script.js 와 동일 (2026-11-26 추가)
+
   // 원본 script.js 의 floquetZ 를 그대로 옮긴 것 (개선하지 않는다)
+  // [2026-11-26] 원본과 같이 수정: 스치는 차수(d/λ 정수)를 감지해 grazing 으로 알림
   //   Z = (2i/d) · Σ_{m=−M}^{M} (1/κ_m) · exp(i·κ_m·a)
   function floquetZ(k, a_m, d_m) {
     const tpd = TWO_PI / d_m;
-    let sRe = 0, sIm = 0;
+    let sRe = 0, sIm = 0, grazing = 0;
     for (let m = -FLOQUET_M; m <= FLOQUET_M; m++) {
       const al = m * tpd;
       const kk = k * k - al * al;
+      if (Math.abs(kk) < GRAZE_REL * k * k) { grazing = Math.abs(m); continue; }
       let krRe, krIm;
       if (kk >= 0) { krRe = Math.sqrt(kk); krIm = 0; }
       else { krRe = 0; krIm = Math.sqrt(-kk); }
@@ -42,7 +46,7 @@
       sIm += ikRe * eIm + ikIm * eRe;
     }
     const f = 2 / d_m;                                 // ×(2i/d)
-    return { re: -f * sIm, im: f * sRe };
+    return { re: -f * sIm, im: f * sRe, grazing: grazing };
   }
 
   // 원본 computeTransmittance 의 Floquet 분기를 그대로 옮긴 것
@@ -55,9 +59,10 @@
     const k = TWO_PI / lam_m;
 
     const Zf = floquetZ(k, a_m, d_m);
+    // 스치는 차수가 있으면 Z → ∞ 이므로 극한 c → 0 (원본 recompute 와 동일)
     const Zden = Zf.re * Zf.re + Zf.im * Zf.im;
-    const cRe = -Zf.re / Zden;
-    const cIm = Zf.im / Zden;
+    const cRe = Zf.grazing ? 0 : -Zf.re / Zden;
+    const cIm = Zf.grazing ? 0 : Zf.im / Zden;
 
     const tpd = TWO_PI / d_m;
     const thr = 1e-9 * k * k;      // κ_m≈0 (Rayleigh 특이점) 상대 임계

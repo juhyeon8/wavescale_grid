@@ -73,7 +73,11 @@
     let N;
     if (activeTab === 0) {
       // 표시 전용 — 계산에 N 이 들어가지 않는다 (설계 §4-2)
-      N = Math.min(P.N_MAX_INF, Math.max(4, Math.floor(2 * g.Yw / d_m)));
+      // [2026-11-26] 해석해는 장애물이 y = n·d 에 있다고 가정하므로, 표시 도선도
+      //   y = 0 을 가운데로 홀수 개(n = −K … K, K = floor(Yw/d))로 놓는다.
+      //   예전에는 N 이 짝수일 때 표시 도선이 d/2 어긋났다. (원본 script.js 와 같은 방식)
+      const K = Math.min(Math.floor((P.N_MAX_INF - 1) / 2), Math.floor(g.Yw / d_m + 1e-9));
+      N = 2 * K + 1;
       ts.N = N;
       const el = document.getElementById("autoNVal");
       if (el) el.textContent = N;
