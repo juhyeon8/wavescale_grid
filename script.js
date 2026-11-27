@@ -10,7 +10,11 @@
   const A_RATIO_MAX = 0.30;   // 반지름 상한 = 간격의 30%
   const N_MAX_INF = 80;       // 무한 배열 탭 표시 도선 수 상한
   const D_MIN_INF = 3;        // 무한 배열 탭 d 최솟값 [mm] (HTML min 속성과 일치)
-  const FLOQUET_M  = 50;      // Floquet 모드 수 (−M … +M)
+  // [2026-11-28 수정] 50 → 200. 감쇠 차수의 합은 대략 e^{−2π|m|a/d}/|m| 로 줄어들어, a/d 가 작으면
+  //   천천히 수렴한다. d = 60 mm, a = 0.5 mm 에서 M = 50 이면 c 가 수렴값과 최대 1.2 % 달라 T 가
+  //   0.1 %p 낮게 나왔다(λ = 50 mm: 90.18 → 90.28 %). M = 200 은 M = 400 과 T 차이 1e-5 %p 미만
+  //   (논문 Table 2 의 모든 조건, 2πMa/d ≥ 10). 기준: 남는 항 ≈ E₁(2πMa/d).
+  const FLOQUET_M  = 200;     // Floquet 모드 수 (−M … +M)
   const FLOQUET_YW = 0.090;   // 무한 배열 탭 반높이 고정값 [m] = 90 mm
   const GRAZE_REL  = 1e-12;   // |κ_m|² < GRAZE_REL·k² 이면 스치는 차수(d/λ 정수, Rayleigh–Wood 조건)
 
@@ -161,6 +165,9 @@
       if (mag2 < 1e-30) continue;
       const ikRe = krRe / mag2, ikIm = -krIm / mag2;
       const cyRe = Math.cos(al * wy), cyIm = Math.sin(al * wy);
+      // [2026-11-28] M = 200 으로 늘린 뒤 화면 계산이 느려지지 않도록, 배열면에서 멀어
+      //   e^{−κ|x|} < e^{−40} 인 감쇠 차수는 건너뛴다(결과 차이 1e-17 수준).
+      if (krIm * absx > 40) continue;
       const ex2  = Math.exp(-krIm * absx);
       const cxRe = ex2 * Math.cos(krRe * absx);
       const cxIm = ex2 * Math.sin(krRe * absx);
@@ -342,7 +349,7 @@
       let T = 0, R = 0;
       const orders = [];
       // 전파(open)차수 조건: |α_m| ≤ k  ⇔  |2πm/d| ≤ 2π/λ  ⇔  |m| ≤ d/λ.
-      // 루프는 FLOQUET_M(=50)까지 돌지만 아래 kk 필터가 열린 차수(|m|≤d/λ)만 남기므로,
+      // 루프는 FLOQUET_M(=200)까지 돌지만 아래 kk 필터가 열린 차수(|m|≤d/λ)만 남기므로,
       // 실제 합산에는 −⌊d/λ⌋ … +⌊d/λ⌋ 차수만 들어간다 (λ/d>1이면 m=0 하나뿐).
       for (let m = -FLOQUET_M; m <= FLOQUET_M; m++) {
         const al = m * tpd;
