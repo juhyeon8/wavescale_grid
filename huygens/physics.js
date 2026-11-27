@@ -22,7 +22,7 @@
   // 해석해 대조의 전제다.
   const HUYGENS_SIGN = -1;
   const GRAZE_REL = 1e-12;    // 스치는 차수 상대 임계 — 원본 script.js 와 동일 (2026-11-28 추가)
-  const HUYGENS_M = 200;      // 해석급수 모드 수 (원본 FLOQUET_M=50 과 분리)
+  const HUYGENS_M = 200;      // 해석급수 모드 수 (원본 FLOQUET_M 과 분리; 원본도 2026-11-28 부터 200)
   const GRID_W_INF = 360;     // Tab 0 격자 폭
   const GRID_W_FINITE = 200;  // Tab 1 격자 폭 (설계 §9-3 절차로 확정 — 240 은 기준 기하에서 예산 초과)
   const USE_Y_SYMMETRY = true;

@@ -18,7 +18,7 @@
   "use strict";
 
   const TWO_PI = Math.PI * 2;
-  const FLOQUET_M = 50;      // 원본 script.js 와 동일
+  const FLOQUET_M = 200;     // 원본 script.js 와 동일 ([2026-11-28] 50 → 200, 원본과 함께 수정)
   const A_RATIO_MAX = 0.30;  // 원본 script.js 와 동일
 
   const GRAZE_REL = 1e-12;   // 원본 script.js 와 동일 (2026-11-26 추가)
