@@ -21,6 +21,7 @@
   // 해석해 t_m 대조(검증의 핵심 축)가 성립하지 않기 때문이다. RS-1종 경사인자가
   // 해석해 대조의 전제다.
   const HUYGENS_SIGN = -1;
+  const GRAZE_REL = 1e-12;    // 스치는 차수 상대 임계 — 원본 script.js 와 동일 (2026-11-28 추가)
   const HUYGENS_M = 200;      // 해석급수 모드 수 (원본 FLOQUET_M=50 과 분리)
   const GRID_W_INF = 360;     // Tab 0 격자 폭
   const GRID_W_FINITE = 200;  // Tab 1 격자 폭 (설계 §9-3 절차로 확정 — 240 은 기준 기하에서 예산 초과)
@@ -168,13 +169,15 @@
   // ── 무한 배열 투과율 (해석식) ──────────────────────────────────────
   // T = Σ_전파차수 (κ_m/k)·|t_m|²,  R = 0
   // κ_m ≈ 0 인 스치는 차수(Rayleigh anomaly)는 원본 computeTransmittance 와 같은
-  // 상대 임계 1e-9·k² 로 제외한다.
+  // 상대 임계 GRAZE_REL·k² 로 제외한다.
+  // [2026-11-28 수정] 1e-9·k² → GRAZE_REL·k² — 원본 floquetZ·computeTransmittance 와 같은 판정으로 통일
+  //   (예전 임계로는 κ² ≈ 3e-10·k² 인 차수가 원본과 다르게 처리됐다).
   function T_inf_huygens(lam_cm, d_mm, a_mm) {
     const lam_m = lam_cm / 100;
     const d_m = d_mm / 1000;
     const a_m = aEffMm(a_mm, d_mm) / 1000;
     const k = TWO_PI / lam_m;
-    const thr = 1e-9 * k * k;
+    const thr = GRAZE_REL * k * k;
     const mMax = Math.ceil(d_m / lam_m) + 1;
     let T = 0;
     const orders = [];

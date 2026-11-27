@@ -234,7 +234,7 @@
     let cRe, cIm, fCRe = 0, fCIm = 0, grazing = 0;
 
     if (activeTab === 0) {
-      // ── Floquet 정확해: c = −1/Z, Z = (2i/d)·Σ(1/κ_m)·exp(iκ_m·a) ──
+      // ── Floquet 급수를 이용한 무한 주기 배열 계산: c = −1/Z, Z = (2i/d)·Σ(1/κ_m)·exp(iκ_m·a) ──
       const Zf = floquetZ(k, aEff_m, d_m);
       grazing = Zf.grazing;
       if (grazing) {
@@ -326,7 +326,7 @@
   let transmittance = 0;
   function computeTransmittance() {
     if (solver.isFloquet) {
-      // Floquet 정확해: 전파하는 모든 회절 차수(propagating orders)의 전력 합산
+      // Floquet 급수를 이용한 무한 주기 배열 계산: 전파하는 모든 회절 차수(propagating orders)의 전력 합산
       //   α_m = 2πm/d, κ_m = √(k²−α_m²), k²−α_m²>0 인 차수만 포함
       //   산란진폭 s_m = c·(2i)/(d·κ_m) = pref·(−fCIm + i·fCRe), pref = 2/(d·κ_m)
       //   투과 t_m = (m=0일 때 입사파 1 추가) + s_m,  반사 r_m = s_m
@@ -335,7 +335,10 @@
       const d_m = tabState[0].d_mm / 1000;
       const tpd = TWO_PI / d_m;
       const cRe = solver.fCRe, cIm = solver.fCIm;
-      const thr = 1e-9 * k * k;         // κ_m≈0 (Rayleigh 특이점) 상대 임계
+      // [2026-11-28 수정] 임계를 1e-9·k² → GRAZE_REL·k² 로 floquetZ 와 통일.
+      //   예전에는 floquetZ 가 합에 넣은 차수(κ² ≈ 3e-10·k², 예: λ = 5.999999999 cm, d = 60 mm)를
+      //   여기서는 빼서 T + R 이 100 %에서 어긋났다. 같은 임계를 쓰면 두 곳의 '스치는 차수' 판정이 일치한다.
+      const thr = GRAZE_REL * k * k;    // κ_m≈0 (Rayleigh 특이점) 상대 임계 — floquetZ 와 같은 값
       let T = 0, R = 0;
       const orders = [];
       // 전파(open)차수 조건: |α_m| ≤ k  ⇔  |2πm/d| ≤ 2π/λ  ⇔  |m| ≤ d/λ.
