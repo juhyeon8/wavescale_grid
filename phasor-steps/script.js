@@ -85,11 +85,19 @@
     return pts;
   }
 
-  // 기존 코드의 floquetZ (M만 200). §4의 mag2<1e-30 함정은 의도적으로 보존.
+  // 기존 코드의 floquetZ (M만 200).
+  // [수정 이력]
+  //   ~2026-11-27: §4의 mag2<1e-30 함정(κ = 0 인 차수를 건너뜀)을 의도적으로 보존했었다.
+  //     그 결과 d/λ 정수(예: d = λ = 60 mm)에서 가장 큰 항을 버려 극한과 다른 값이 나왔다.
+  //   2026-11-28: 원본 Faraday/script.js 와 같이 극한 처리. |κ_m|² < GRAZE_REL·k² 인 차수를
+  //     스치는 차수로 보고 grazing = |m| 로 알린다. 호출 측은 Z → ∞ 극한(전류 c = 0,
+  //     해당 차수 산란파 진폭 각 −1/2, 투과율 합에서 제외)으로 처리한다.
+  var GRAZE_REL = 1e-12;
   function floquetZ(k, a, d) {
-    var tpd = TWO_PI / d, sRe = 0, sIm = 0;
+    var tpd = TWO_PI / d, sRe = 0, sIm = 0, grazing = 0;
     for (var m = -FLOQUET_M; m <= FLOQUET_M; m++) {
       var al = m * tpd, kk = k * k - al * al, krRe, krIm;
+      if (Math.abs(kk) < GRAZE_REL * k * k) { grazing = Math.abs(m); continue; }
       if (kk >= 0) { krRe = Math.sqrt(kk); krIm = 0; } else { krRe = 0; krIm = Math.sqrt(-kk); }
       var g = krRe * krRe + krIm * krIm;
       if (g < 1e-30) continue;
@@ -100,12 +108,21 @@
       sIm += ikRe * eIm + ikIm * eRe;
     }
     var f = 2 / d;
-    return { re: -f * sIm, im: f * sRe };
+    return { re: -f * sIm, im: f * sRe, grazing: grazing };
   }
 
   // 실공간 규약: D = Z_floquet/i,  I = −1/D = −i/Z_floquet
-  function denomExact(k, a, d) { return cMul({ re: 0, im: -1 }, floquetZ(k, a, d)); }
-  function currentExact(k, a, d) { return cMul({ re: 0, im: -1 }, cInv(floquetZ(k, a, d))); }
+  // 스치는 차수가 있으면 D → ∞ 라 denomExact 는 유한한 값이 아니다 — .grazing 을 보고 그리지 않는다.
+  function denomExact(k, a, d) {
+    var Z = floquetZ(k, a, d), D = cMul({ re: 0, im: -1 }, Z);
+    D.grazing = Z.grazing;
+    return D;
+  }
+  function currentExact(k, a, d) {
+    var Z = floquetZ(k, a, d);
+    if (Z.grazing) return { re: 0, im: 0 };          // 극한: D → ∞ 이므로 I = −1/D → 0
+    return cMul({ re: 0, im: -1 }, cInv(Z));
+  }
   function s0Exact(k, a, d) { return cScale(currentExact(k, a, d), 2 / (d * k)); }
 
   // 합 B: 코르누 부분합 (정면 진행파 기준 프레임 ×e^{−ikL}), n = −M … +M 누적
@@ -124,7 +141,11 @@
 
   // 나선의 해석적 수렴점 (모든 차수): Σ_n I·H₀(kR_n)·e^{−ikL} = I·(2/d)·Σ_m e^{i(κ_m−k)L}/κ_m
   // λ>d(전파 차수 1개)면 이 값 = s₀ 이고 L에 무관. λ<d면 여러 차수가 섞여 L에 따라 출렁인다.
+  // [2026-11-28] 스치는 차수가 있으면(d/λ 정수) I = 0 이지만 I/κ_±n 은 유한해 ±n차 산란파 진폭이
+  //   각각 −1/2 로 수렴한다. 이 차수는 배열면을 따라 진행(κ = 0)하므로 L 에 무관하게 −1/2씩 더해지고,
+  //   나머지 차수는 I = 0 이라 0 이다 → 수렴점 = (−1/2)·2·e^{−ikL}, 크기 1.
   function forwardExact(k, a, d, L) {
+    if (floquetZ(k, a, d).grazing) return cScale(cExp(-k * L), -1);
     var I = currentExact(k, a, d), tpd = TWO_PI / d;
     var s = { re: 0, im: 0 };
     for (var m = -FLOQUET_M; m <= FLOQUET_M; m++) {
@@ -143,7 +164,9 @@
   // T·R 분해 (기존 computeTransmittance의 Floquet 분기와 동일한 식)
   function powers(k, a, d) {
     var I = currentExact(k, a, d);
-    var tpd = TWO_PI / d, thr = 1e-9 * k * k;
+    // [2026-11-28] 임계 1e-9·k² → GRAZE_REL·k² 로 floquetZ 의 스치는 차수 판정과 통일
+    //   (스치는 차수는 투과율 합에서 제외 — 극한에서 x 방향 전력을 나르지 않는다).
+    var tpd = TWO_PI / d, thr = GRAZE_REL * k * k;
     var T = 0, R = 0, open = 0, s0 = { re: 0, im: 0 };
     for (var m = -FLOQUET_M; m <= FLOQUET_M; m++) {
       var al = m * tpd, kk = k * k - al * al;
@@ -362,7 +385,7 @@
     // 우드 이상은 '정수 d/λ'(1,2,3,…)에서만 발생(핸드오프 §4-2). 정수 문턱만 방어하는 것이 의도.
     // Math.round(dl)>=1 은 d/λ→0(λ≫d, 우드 없음)을 배제 — 본진 차폐 구간을 오검출하지 않기 위함.
     if (Math.round(dl) >= 1 && nearInt < 0.02)
-      W.push("⚠ λ=d 문턱 부근 — 모든 이웃의 산란 전기장이 같은 위상으로 도착해 되먹임 합이 한없이 커지는 구간입니다. 전류가 0으로 눌리는 경계라 수치가 불안정합니다 (Wood anomaly)");
+      W.push("⚠ λ=d 문턱 부근 — 모든 이웃의 산란 전기장이 같은 위상으로 도착해 되먹임 합이 한없이 커지는 구간입니다. 전류가 0으로 눌리는 경계라 수치가 불안정합니다 (회절각 90° 조건)");
     var bar = document.getElementById("warnBar");
     bar.innerHTML = W.map(function(t){return "<div class='warn'>"+t+"</div>";}).join("");
     document.body.classList.toggle("risky", W.length > 0);   // .risky 시 수치 회색
@@ -749,12 +772,22 @@
     var I = currentExact(kk, A_WIRE, d);
     var P = denomPartials(kk, A_WIRE, d, N);   // P[0]=Z_self, …, P[N]=D_N
     var Dex = denomExact(kk, A_WIRE, d);
+    var graze = Dex.grazing;
 
     // 실제 전기장 누적점: 입사(1,0) → 자기항 → 이웃 사슬 → 잔여 → 원점(닫힘)
     var pts = [{ re: 1, im: 0 }];
     for (var n = 0; n <= N; n++) pts.push(cAdd({ re: 1, im: 0 }, cMul(I, P[n])));
-    var residual = { re: Dex.re - P[N].re, im: Dex.im - P[N].im };
-    pts.push(cAdd({ re: 1, im: 0 }, cMul(I, cAdd(P[N], residual))));   // = 원점(0,0), 기계 정밀도로 닫힘
+    var residualMag;
+    if (graze) {
+      // [2026-11-28] 극한 모양: d/λ 정수면 I = 0 이라 자기항·이웃 사슬은 길이 0 이고,
+      // 닫는 선분(먼 이웃들의 나머지)이 극한 I·D = −1 → 입사파 끝 1 에서 원점으로 곧장 닫힌다.
+      pts.push({ re: 0, im: 0 });
+      residualMag = 1;
+    } else {
+      var residual = { re: Dex.re - P[N].re, im: Dex.im - P[N].im };
+      pts.push(cAdd({ re: 1, im: 0 }, cMul(I, cAdd(P[N], residual))));   // = 원점(0,0), 기계 정밀도로 닫힘
+      residualMag = mag(cMul(I, residual));
+    }
 
     panelTitle(ctx, W, "1단계 (우) 실제 전기장의 닫힌 다각형", "복소평면 (무차원, 축 거의 고정) · 입사파 = 1 기준");
 
@@ -762,7 +795,7 @@
     readout(ctx, W, 34, [
       ["λ/d =", ld().toFixed(2), C_RED],
       ["N =", String(N)],
-      ["|I| =", mag(I).toFixed(4), C_RED]
+      ["|I| =", mag(I).toFixed(4) + (graze ? " (극한)" : ""), C_RED]
     ]);
 
     // 근고정 프레임 (critical fact #4: fitRadius 금지·view={} 버그 회피).
@@ -800,8 +833,12 @@
     // 체크박스와 무관하게 항상 그린다 — N 슬라이더 반응·문턱-정직성의 핵심이라 가리지 않는다.
     var pLast = map(pts[N + 1]);
     var pClose = map(pts[N + 2]);
-    var residualMag = mag(cMul(I, residual));
-    arrow(ctx, pLast[0], pLast[1], pClose[0], pClose[1], "rgba(138,145,153,0.65)", 2.6, 9);
+    if (graze) {
+      // 극한: 닫는 선분이 입사파와 정확히 겹치므로 6 px 위로 띄워 둘 다 보이게 한다.
+      arrow(ctx, pLast[0], pLast[1] - 6, pClose[0], pClose[1] - 6, "rgba(138,145,153,0.65)", 2.6, 9);
+    } else {
+      arrow(ctx, pLast[0], pLast[1], pClose[0], pClose[1], "rgba(138,145,153,0.65)", 2.6, 9);
+    }
 
     // 이웃 전체 합 오버레이 (체크박스 ON일 때만) — 자기항 끝점(pts[1]) → 원점, 점선 진회색.
     // = I·(D_exact − Z_self). 입사(1) + I·Z_self + 이 값 = 1 + I·D_exact = 0 이므로,
@@ -823,14 +860,74 @@
       ["■ 입사파 (=1)", C_GREY],
       ["■ 도선 자신이 만든 전기장 (I × self term)", C_BLUE],
       ["■ 이웃 사슬 (rank별, 가까울수록 진한 적갈 → 멀수록 노랑)", rampSwatch],
-      ["■ 먼 이웃들의 나머지  |Δ| = " + residualMag.toFixed(4), "rgba(138,145,153,0.65)"]
+      ["■ 먼 이웃들의 나머지  |Δ| = " + residualMag.toFixed(4) + (graze ? " (극한 I·D = −1)" : ""), "rgba(138,145,153,0.65)"]
     ]);
   }
 
   function drawStep1() { drawStep1Left(); drawStep1Right(); drawDetail(); }
 
   // ===================================================================
-  // 9b. 1단계 접이식 상세 — 전류 1단위당 분모 D 조립 + Floquet 정확값 표적 (v6 §7)
+  // 9a. 상세 패널 글자 배치 도우미 (2026-11-28) — 축 눈금·"Re"/"Im"·표적·D 라벨·수치표와
+  //     겹치지 않는 자리를 후보 중에서 고른다. 사각형은 [x, y, w, h].
+  // ===================================================================
+  function detailObstacles(ctx, W, map, O, pt, pd) {
+    var b = map.box, r = [];
+    r.push([b.x, O[1] + 2, b.w, 20]);                          // 가로축 눈금 숫자 줄
+    r.push([O[0] - 48, b.y, 46, b.h]);                         // 세로축 눈금 숫자 줄
+    r.push([b.x + b.w - 30, O[1] - 24, 30, 22]);               // "Re"
+    r.push([O[0] + 2, b.y, 30, 22]);                           // "Im"
+    r.push([W - 240, 52, 240, 88]);                            // 오른쪽 위 수치표
+    ctx.save(); ctx.font = "bold 16px system-ui, sans-serif";
+    if (pt) {
+      var tw = ctx.measureText("무한 배열 값(Floquet)").width;
+      r.push([pt[0] - 15, pt[1] - 15, 30, 30]);                // 표적 십자
+      r.push([pt[0] - tw / 2 - 4, pt[1] - 34, tw + 8, 20]);    // 표적 라벨
+    }
+    var dw = ctx.measureText("D = Z_self + Σ 2H₀(k·n·d)").width;
+    r.push([pd[0] + 4, pd[1] + 6, dw + 8, 20]);                // D 라벨
+    ctx.restore();
+    return r;
+  }
+  function rectsHit(a, b) { return a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]; }
+  function placeLabelBlock(ctx, box, anchor, lines, color, obst, trace) {
+    ctx.save();
+    ctx.font = "bold 16px system-ui, sans-serif";
+    var w = 0; lines.forEach(function (s) { w = Math.max(w, ctx.measureText(s).width); });
+    w += 8; var h = lines.length * 19 + 4;
+    var cands = [], gaps = [12, 40, 80, 130];
+    gaps.forEach(function (g) {
+      cands.push([anchor[0] + g, anchor[1] - h - g / 2]);     // 오른쪽 위
+      cands.push([anchor[0] + g, anchor[1] + g / 2]);         // 오른쪽 아래
+      cands.push([anchor[0] - w - g, anchor[1] - h - g / 2]); // 왼쪽 위
+      cands.push([anchor[0] - w - g, anchor[1] + g / 2]);     // 왼쪽 아래
+      cands.push([anchor[0] - w / 2, anchor[1] - h - g]);     // 위
+      cands.push([anchor[0] - w / 2, anchor[1] + g]);         // 아래
+    });
+    var best = null, bestScore = Infinity;
+    cands.forEach(function (c, i) {
+      var x = Math.min(Math.max(c[0], box.x + 2), box.x + box.w - w - 2);
+      var y = Math.min(Math.max(c[1], box.y + 2), box.y + box.h - h - 2);
+      var rc = [x, y, w, h], score = i * 0.01;                 // 같은 점수면 가까운 후보 우선
+      obst.forEach(function (o) { if (rectsHit(rc, o)) score += 100; });
+      trace.forEach(function (p) { if (p[0] > x && p[0] < x + w && p[1] > y && p[1] < y + h) score += 1; });
+      if (score < bestScore) { bestScore = score; best = rc; }
+    });
+    var x0 = best[0], y0 = best[1];
+    // 화살 끝에서 멀어졌으면 가는 지시선으로 잇는다
+    var nx = Math.min(Math.max(anchor[0], x0), x0 + w), ny = Math.min(Math.max(anchor[1], y0), y0 + h);
+    if (Math.hypot(nx - anchor[0], ny - anchor[1]) > 18) {
+      ctx.strokeStyle = color; ctx.lineWidth = 1; ctx.globalAlpha = 0.6;
+      ctx.beginPath(); ctx.moveTo(anchor[0], anchor[1]); ctx.lineTo(nx, ny); ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+    backdrop(ctx, x0, y0, w, h);
+    ctx.fillStyle = color; ctx.textAlign = "left"; ctx.textBaseline = "top";
+    lines.forEach(function (s, i) { ctx.fillText(s, x0 + 4, y0 + 3 + i * 19); });
+    ctx.restore();
+  }
+
+  // ===================================================================
+  // 9b. 1단계 접이식 상세 — 전류 1단위당 분모 D 조립 + 무한 배열 값(Floquet) 표적 (v6 §7)
   //     v5 phasor/script.js drawA(L478–550)의 복소평면 조립도를 자동 스케일로 이식.
   // ===================================================================
   function drawDetail() {
@@ -843,10 +940,11 @@
 
     var need = 0;
     for (var i = 0; i <= N; i++) need = Math.max(need, mag(P[i]));
-    need = Math.max(need, mag(Dex));
+    var graze = Dex.grazing;
+    if (!graze) need = Math.max(need, mag(Dex));   // 극한(d/λ 정수): D → ∞ 라 축 맞춤에서 뺀다
     var R = fitRadius("detail", need);   // 자동 스케일(v6) — v5의 고정축 VIEW_A와 달리 매 렌더 재계산
 
-    panelTitle(ctx, W, "전류 1단위당 분모 D 조립", "복소평면 (자동 스케일) · D = Z_self + Σ 2H₀(k·n·d) → Floquet 정확값에 수렴");
+    panelTitle(ctx, W, "전류 1단위당 분모 D 조립", "복소평면 (자동 스케일) · D = Z_self + Σ 2H₀(k·n·d) → 무한 배열 값(Floquet)에 수렴");
     var map = complexPlane(ctx, W, H, 50, 64, R);
     var O = map({ re: 0, im: 0 });
     clipToPlot(ctx, map);
@@ -871,29 +969,40 @@
     var pz = map(P[0]);
     arrow(ctx, O[0], O[1], pz[0], pz[1], C_BLUE, 4, 11);
 
-    // Floquet 정확 분모 표적 — N↑ 시 빨간 사슬 끝이 여기로 감겨든다
-    dottedTarget(ctx, W, map(Dex), C_BLUE, "Floquet 정확값");
+    // 무한 배열 분모 표적(Floquet 급수로 계산) — N↑ 시 빨간 사슬 끝이 여기로 감겨든다.
+    // 극한(d/λ 정수)에서는 D → ∞ 라 표적을 그리지 않는다.
+    var pt = graze ? null : map(Dex);
+    if (pt) dottedTarget(ctx, W, pt, C_BLUE, "무한 배열 값(Floquet)");
 
     // 분모 D (검정 굵게)
     var pd = map(D);
     arrow(ctx, O[0], O[1], pd[0], pd[1], C_INK, 3.4, 12);
     ctx.restore();   // 클리핑 해제 — 아래 라벨·수치·범례는 잘리면 안 된다
 
-    arrowLabel(ctx, W, pz[0] + 8, pz[1] - 14, "자체 산란(self term): 전류 1단위당 자기 표면 전기장", C_BLUE);
     arrowLabel(ctx, W, pd[0] + 8, pd[1] + 16, "D = Z_self + Σ 2H₀(k·n·d)", C_INK);
 
-    var absD = mag(D), absI = 1 / mag(Dex);
+    // [2026-11-28] 자체 산란 설명 글자: 예전엔 화살 끝 바로 위 한 줄이라 축 눈금·"Re"·표적 라벨과
+    // 겹쳤다. 두 줄로 나누고, 겹치는 것이 없는 자리를 골라 놓는다(멀어지면 가는 지시선).
+    var obst = detailObstacles(ctx, W, map, O, pt, pd);
+    var trace = [];
+    for (var t = 0; t <= 1; t += 0.1) trace.push([O[0] + (pz[0] - O[0]) * t, O[1] + (pz[1] - O[1]) * t]);
+    for (t = 0; t <= 1; t += 0.05) trace.push([O[0] + (pd[0] - O[0]) * t, O[1] + (pd[1] - O[1]) * t]);
+    for (var n3 = 0; n3 <= N; n3++) trace.push(map(P[n3]));
+    placeLabelBlock(ctx, map.box, pz, ["자체 산란(self term):", "전류 1단위당 자기 표면 전기장"], C_BLUE, obst, trace);
+
+    var absD = mag(D), absI = graze ? 0 : 1 / mag(Dex);
     readout(ctx, W, 57, [
       ["λ/d =", ld().toFixed(2), C_RED],
       ["N =", String(N)],
       ["|D_N| =", absD.toFixed(3)],
-      ["|I| = 1/|D| =", absI.toFixed(4), C_RED]
+      ["|I| = 1/|D| =", graze ? "0 (D → ∞)" : absI.toFixed(4), C_RED]
     ]);
 
     notes(ctx, W, H, [
       ["■ 자체 산란(self term) Z_self = H₀(ka)  (전류 1단위당)", C_BLUE],
       ["■ 이웃 쌍 2·H₀(k·n·d)  (n 커질수록 옅게)", C_RED],
-      ["■ D = Z_self + S      ⊕ Floquet 정확값 (점선)", C_INK]
+      graze ? ["■ D = Z_self + S      극한: D → ∞ 이라 표적 없음", C_INK]
+            : ["■ D = Z_self + S      ⊕ 무한 배열 값(Floquet) (점선)", C_INK]
     ]);
   }
   // ===================================================================
@@ -1260,8 +1369,8 @@
   var curves = null;                     // λ/d 축 곡선 — 최초 1회만 계산
   var woodCols = [];                     // 우드 세로선 호버/클릭 히트박스 — drawStep3마다 재계산
 
-  var WOOD_SHORT = "λ=d 문턱 — 모든 이웃이 같은 위상으로 도착, 전류가 0으로 눌림 (Wood anomaly)";
-  var WOOD_FULL = "차폐가 강해지는 큰 흐름 속에서도, 특정 조건에서는 격자가 순간적으로 투명해진다. 도선 간격이 파장의 정수배가 되면(d=λ, 2λ, 3λ…), 이웃 도선에서 도선 A까지의 거리가 모두 파장의 정수배가 되어, 모든 이웃의 산란 전기장이 A 표면에 같은 위상으로 도달한다. 이웃 기여의 진폭은 거리에 따라 천천히 줄어들 뿐이므로(원통파의 1/√거리 감쇠), 같은 위상으로 쌓이는 합은 이웃 수를 늘릴수록 한없이 커진다. 그런데 도선 표면의 전기장은 0이어야 하므로, 유한한 전류가 조금이라도 흐르면 이 무한히 큰 되먹임 전기장을 상쇄할 방법이 없다. 결국 경계조건을 만족하는 전류는 0뿐이다. 전류가 0이면 산란파도 없고, 격자는 마치 없는 것처럼 파동을 통과시킨다 (Wood anomaly).";
+  var WOOD_SHORT = "λ=d 문턱 — 모든 이웃이 같은 위상으로 도착, 전류가 0으로 눌림 (회절각 90° 조건)";
+  var WOOD_FULL = "차폐가 강해지는 큰 흐름 속에서도, 특정 조건에서는 격자가 순간적으로 투명해진다. 도선 간격이 파장의 정수배가 되면(d=λ, 2λ, 3λ…), 이웃 도선에서 도선 A까지의 거리가 모두 파장의 정수배가 되어, 모든 이웃의 산란 전기장이 A 표면에 같은 위상으로 도달한다. 이웃 기여의 진폭은 거리에 따라 천천히 줄어들 뿐이므로(원통파의 1/√거리 감쇠), 같은 위상으로 쌓이는 합은 이웃 수를 늘릴수록 한없이 커진다. 그런데 도선 표면의 전기장은 0이어야 하므로, 유한한 전류가 조금이라도 흐르면 이 무한히 큰 되먹임 전기장을 상쇄할 방법이 없다. 결국 경계조건을 만족하는 전류는 0뿐이다. 전류가 0이면 산란파도 없고, 격자는 마치 없는 것처럼 파동을 통과시킨다 (회절각 90° 조건).";
 
   function buildCurves() {
     var kk = k(CURVE_LAM);
@@ -1269,7 +1378,9 @@
     for (var i = 0; i < n; i++) {
       var ldv = Math.exp(Math.log(CURVE_LD_MIN) + (Math.log(CURVE_LD_MAX) - Math.log(CURVE_LD_MIN)) * i / (n - 1));
       var dl = 1 / ldv;
-      // 정수 d/λ 정확점은 항 탈락 함정 → 표본을 살짝 비켜 놓는다 (v5 이식)
+      // 정수 d/λ 정확점은 표본을 살짝 비켜 놓는다 (v5 이식).
+      // [2026-11-28] 예전 이유(항 탈락 함정)는 floquetZ 극한 처리로 없어졌지만, 곡선 모양을 바꾸지 않도록
+      //   극한 처리 후에도 표본 위치를 그대로 유지한다.
       var near = Math.round(dl);
       if (near >= 1 && Math.abs(dl - near) < 0.004) { dl = near + (dl >= near ? 0.004 : -0.004); ldv = 1 / dl; }
       var d = dl * CURVE_LAM;

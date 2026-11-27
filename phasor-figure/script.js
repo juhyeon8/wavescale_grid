@@ -122,10 +122,15 @@
     return pts;
   }
 
+  // [수정 이력] 2026-11-28: phasor-steps 와 같이 극한 처리. |κ_m|² < GRAZE_REL·k² 인 차수(d/λ 정수)를
+  //   스치는 차수로 보고 grazing = |m| 로 알린다. 예전에는 이 항을 건너뛰어(가장 큰 항을 버림)
+  //   극한과 다른 값이 나왔다. 호출 측은 Z → ∞ 극한(전류 0, 해당 차수 산란파 진폭 각 −1/2)으로 처리한다.
+  var GRAZE_REL = 1e-12;
   function floquetZ(k, a, d) {
-    var tpd = TWO_PI / d, sRe = 0, sIm = 0;
+    var tpd = TWO_PI / d, sRe = 0, sIm = 0, grazing = 0;
     for (var m = -FLOQUET_M; m <= FLOQUET_M; m++) {
       var al = m * tpd, kk = k * k - al * al, krRe, krIm;
+      if (Math.abs(kk) < GRAZE_REL * k * k) { grazing = Math.abs(m); continue; }
       if (kk >= 0) { krRe = Math.sqrt(kk); krIm = 0; } else { krRe = 0; krIm = Math.sqrt(-kk); }
       var g = krRe * krRe + krIm * krIm;
       if (g < 1e-30) continue;
@@ -136,11 +141,19 @@
       sIm += ikRe * eIm + ikIm * eRe;
     }
     var f = 2 / d;
-    return { re: -f * sIm, im: f * sRe };
+    return { re: -f * sIm, im: f * sRe, grazing: grazing };
   }
 
-  function denomExact(k, a, d) { return cMul({ re: 0, im: -1 }, floquetZ(k, a, d)); }
-  function currentExact(k, a, d) { return cMul({ re: 0, im: -1 }, cInv(floquetZ(k, a, d))); }
+  function denomExact(k, a, d) {
+    var Z = floquetZ(k, a, d), D = cMul({ re: 0, im: -1 }, Z);
+    D.grazing = Z.grazing;                           // 극한: D → ∞ (유한한 값이 아님)
+    return D;
+  }
+  function currentExact(k, a, d) {
+    var Z = floquetZ(k, a, d);
+    if (Z.grazing) return { re: 0, im: 0 };          // 극한: I = −1/D → 0
+    return cMul({ re: 0, im: -1 }, cInv(Z));
+  }
   function s0Exact(k, a, d) { return cScale(currentExact(k, a, d), 2 / (d * k)); }
 
   function cornuPartials(k, a, d, L, nMax) {
@@ -170,7 +183,10 @@
     return out;
   }
 
+  // [2026-11-28] 스치는 차수가 있으면 ±n차가 각각 −1/2 로 남고(배열면을 따라 진행, L 무관)
+  //   나머지는 I = 0 이라 0 → 수렴점 = −e^{−ikL} (phasor-steps 와 동일).
   function forwardExact(k, a, d, L) {
+    if (floquetZ(k, a, d).grazing) return cScale(cExp(-k * L), -1);
     var I = currentExact(k, a, d), tpd = TWO_PI / d;
     var s = { re: 0, im: 0 };
     for (var m = -FLOQUET_M; m <= FLOQUET_M; m++) {
@@ -401,7 +417,10 @@
   var PAPER_CONDITIONS = [
     { lam: 60, d: 30, N: 5, label: "조건A (λ/d=2)" },
     { lam: 60, d: 15, N: 5, label: "조건B (λ/d=4)" },
-    { lam: 120, d: 15, N: 5, label: "조건C (λ/d=8)" }
+    // [2026-11-28 수정] 조건C 를 λ120·d15(λ/d = 8) → λ180·d15(λ/d = 12)로 바로잡음.
+    //   투고본 Fig. 7 셋째 줄(main_submitted.tex: d = 15 mm, λ = 180 mm)과 그림 fig07_03_*
+    //   (합 위상자 끝점 (−0.92, −0.17), 약 −170°)이 λ/d = 12 계산값과 일치하고 λ/d = 8(−162°)과는 다르다.
+    { lam: 180, d: 15, N: 5, label: "조건C (λ/d=12)" }
   ];
   var GATE_REPRESENTATIVE_L = 1.00; // 게이트 리포트용 대표 L(m)
 

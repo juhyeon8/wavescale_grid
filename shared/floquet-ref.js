@@ -65,7 +65,8 @@
     const cIm = Zf.grazing ? 0 : Zf.im / Zden;
 
     const tpd = TWO_PI / d_m;
-    const thr = 1e-9 * k * k;      // κ_m≈0 (Rayleigh 특이점) 상대 임계
+    // [2026-11-28 수정] 1e-9·k² → GRAZE_REL·k² — 원본 computeTransmittance 와 같이 floquetZ 의 판정과 통일
+    const thr = GRAZE_REL * k * k; // κ_m≈0 (Rayleigh 특이점) 상대 임계
     let T = 0, R = 0;
     const orders = [];
     for (let m = -FLOQUET_M; m <= FLOQUET_M; m++) {
